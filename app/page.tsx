@@ -5,8 +5,7 @@ import { Client, Socket, Session, ChannelMessage } from "@heroiclabs/nakama-js";
 import { motion } from "framer-motion";
 
 export default function NakamaGlobalChat() {
-  const [client] = useState(() => new Client("defaultkey", "localhost", "7350", false));
-  
+  const [client] = useState(() => new Client("", process.env.NEXT_PUBLIC_NAKAMA_HOST || "localhost", "7350", false));
   const [session, setSession] = useState<Session | null>(null);
   const [socket, setSocket] = useState<Socket | null>(null);
   const [messages, setMessages] = useState<{ sender: string; text: string; time?: string }[]>([]);
@@ -18,33 +17,30 @@ export default function NakamaGlobalChat() {
   async function connectChat() {
     if (!username.trim()) return alert("กรุณาใส่ชื่อก่อนเข้าสนทนา");
 
-    const deviceId = "web-" + Math.random().toString(36).substring(2, 8);
-    const s = await client.authenticateDevice(deviceId, true);
-    setSession(s);
+    // 🔐 เรียก API ฝั่ง Server เพื่อขอ JWT token
+    const res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username }),
+    });
+    const data = await res.json();
+    if (!data.token) return alert("เชื่อมต่อไม่สำเร็จ");
 
-    await client.updateAccount(s, { username: username });
+    const s = Session.restore(data.token);
+    setSession(s);
 
     const sk = client.createSocket(false, false);
     await sk.connect(s, true);
     setSocket(sk);
     setConnected(true);
 
-    console.log("Connected as", username);
+    console.log("✅ Connected as", username);
 
-    // join chat room
     const channel = await sk.joinChat("global-room", 1, true, false);
     setChannelId(channel.id);
 
-    // ✅ ตั้งชื่อ user บน Nakama
-    try {
-      await client.updateAccount(s, { username });
-    } catch (e) {
-      alert("ไม่สามารถอัปเดตชื่อผู้ใช้");
-    }
-
-    // ✅ ดึงประวัติข้อความย้อนหลัง (ผ่าน client)
+    // ✅ ดึงข้อความเก่า
     const history = await client.listChannelMessages(s, channel.id, 50);
-    console.log("history", history);
     const formatted = history.messages.map((m: ChannelMessage) => ({
       sender: m.content.username || "Anonymous",
       text: m.content.text,
@@ -67,6 +63,7 @@ export default function NakamaGlobalChat() {
     setText("");
   }
 
+  // 🎨 UI
   if (!connected) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-gray-100">
